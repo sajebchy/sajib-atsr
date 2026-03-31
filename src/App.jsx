@@ -428,12 +428,95 @@ export default function App() {
     await loadCoverLetters(resumeData.resumeId);
   };
 
+  const buildExportFileName = (fullName, ext) => {
+    const safeBase =
+      fullName
+        ?.trim()
+        .replace(/\s+/g, "_")
+        .replace(/[^a-zA-Z0-9_-]/g, "") || "User";
+    return `Sajib_ATS_Resume_${safeBase}.${ext}`;
+  };
+
+  const triggerDownload = (blob, fileName) => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   const handleExport = async (format) => {
     if (!apiAvailable) {
-      setExportState({
-        status: "error",
-        message: "Export is available in the desktop app only."
-      });
+      setExportState({ status: "loading", message: "Preparing export..." });
+      try {
+        const plainText = buildPlainTextResume(resumeData, sectionOrder);
+        const fileName = buildExportFileName(
+          resumeData.personal.full_name || "User",
+          format
+        );
+
+        if (format === "txt") {
+          const blob = new Blob([plainText], {
+            type: "text/plain;charset=utf-8"
+          });
+          triggerDownload(blob, fileName);
+        }
+
+        if (format === "docx") {
+          const { Document, Packer, Paragraph, TextRun } = await import("docx");
+          const lines = plainText.split("\n");
+          const children = lines.map(
+            (line) =>
+              new Paragraph({
+                children: [new TextRun(line || " ")]
+              })
+          );
+          const doc = new Document({
+            sections: [{ children }]
+          });
+          const blob = await Packer.toBlob(doc);
+          triggerDownload(blob, fileName);
+        }
+
+        if (format === "pdf") {
+          const { jsPDF } = await import("jspdf");
+          const doc = new jsPDF({ unit: "pt", format: "a4" });
+          const margin = 40;
+          const pageWidth = doc.internal.pageSize.getWidth();
+          const pageHeight = doc.internal.pageSize.getHeight();
+          const fontSize = 11;
+          const lineHeight = fontSize * 1.4;
+          doc.setFont("Times", "normal");
+          doc.setFontSize(fontSize);
+          const lines = doc.splitTextToSize(
+            plainText,
+            pageWidth - margin * 2
+          );
+          let y = margin;
+          lines.forEach((line) => {
+            if (y > pageHeight - margin) {
+              doc.addPage();
+              y = margin;
+            }
+            doc.text(line, margin, y);
+            y += lineHeight;
+          });
+          doc.save(fileName);
+        }
+
+        setExportState({
+          status: "success",
+          message: `Downloaded ${format.toUpperCase()} file.`
+        });
+      } catch (error) {
+        setExportState({
+          status: "error",
+          message: error.message || "Export failed."
+        });
+      }
       return;
     }
     setExportState({ status: "loading", message: "Preparing export..." });
